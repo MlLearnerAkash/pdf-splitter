@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Cropper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load pdf-lib -->
+    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: '#e74c3c',
+                        dark: '#2c3e50',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans text-gray-800">
+
+    <div class="max-w-2xl mx-auto px-4 py-12">
+        <div class="text-center mb-10">
+            <h1 class="text-4xl font-bold text-dark mb-2">PDF <span class="text-brand">Splitter</span></h1>
+            <p class="text-gray-500">Extract a range of pages from your document instantly.</p>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-lg p-8 border border-gray-100">
+            
+            <!-- File Upload Section -->
+            <div id="drop-zone" class="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-brand transition-colors cursor-pointer bg-gray-50">
+                <input type="file" id="file-input" accept=".pdf" class="hidden">
+                <div id="upload-prompt">
+                    <i class="fas fa-cloud-upload-alt text-4xl text-gray-400 mb-3"></i>
+                    <p class="font-medium text-gray-600">Click to upload PDF</p>
+                    <p class="text-xs text-gray-400 mt-1">or drag and drop here</p>
+                </div>
+                <div id="file-info" class="hidden">
+                    <i class="fas fa-file-pdf text-4xl text-brand mb-3"></i>
+                    <p id="filename" class="font-medium text-gray-800 truncate px-4"></p>
+                    <p id="page-count" class="text-sm text-gray-500 mt-1"></p>
+                    <button id="remove-file" class="text-xs text-red-500 hover:text-red-700 mt-2 underline">Remove</button>
+                </div>
+            </div>
+
+            <!-- Controls Section -->
+            <div id="controls" class="mt-8 opacity-50 pointer-events-none transition-opacity duration-300">
+                <div class="grid grid-cols-2 gap-6">
+                    <div>
+                        <label class="block text-sm font-semibold text-gray-600 mb-2">Start Page</label>
+                        <input type="number" id="start-page" min="1" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none transition-all">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-gray-600 mb-2">End Page</label>
+                        <input type="number" id="end-page" min="1" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:border-brand focus:ring-2 focus:ring-brand/20 outline-none transition-all">
+                    </div>
+                </div>
+
+                <div class="mt-6">
+                    <button id="crop-btn" class="w-full bg-brand hover:bg-red-600 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5 flex justify-center items-center gap-2">
+                        <i class="fas fa-cut"></i> Crop & Download
+                    </button>
+                </div>
+            </div>
+
+            <!-- Status Message -->
+            <div id="status" class="mt-4 text-center text-sm font-medium hidden"></div>
+        </div>
+
+        <div class="mt-8 text-center text-xs text-gray-400">
+            <p>Processing happens securely in your browser.</p>
+        </div>
+    </div>
+
+    <script>
+        const { PDFDocument } = PDFLib;
+        let currentFileBytes = null;
+        let totalPages = 0;
+        let fileName = '';
+
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const controls = document.getElementById('controls');
+        const uploadPrompt = document.getElementById('upload-prompt');
+        const fileInfo = document.getElementById('file-info');
+        const filenameDisplay = document.getElementById('filename');
+        const pageCountDisplay = document.getElementById('page-count');
+        const startInput = document.getElementById('start-page');
+        const endInput = document.getElementById('end-page');
+        const cropBtn = document.getElementById('crop-btn');
+        const statusDiv = document.getElementById('status');
+        const removeBtn = document.getElementById('remove-file');
+
+        // Drag and Drop Logic
+        dropZone.addEventListener('click', () => fileInput.click());
+        
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-brand', 'bg-red-50');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-brand', 'bg-red-50');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-brand', 'bg-red-50');
+            if (e.dataTransfer.files.length) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        removeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            resetUI();
+        });
+
+        function resetUI() {
+            currentFileBytes = null;
+            totalPages = 0;
+            fileInput.value = '';
+            uploadPrompt.classList.remove('hidden');
+            fileInfo.classList.add('hidden');
+            controls.classList.add('opacity-50', 'pointer-events-none');
+            startInput.value = '';
+            endInput.value = '';
+            statusDiv.classList.add('hidden');
+        }
+
+        async function handleFile(file) {
+            if (file.type !== 'application/pdf') {
+                showStatus('Error: Please upload a PDF file.', 'text-red-500');
+                return;
+            }
+
+            try {
+                showStatus('Loading PDF...', 'text-gray-500');
+                const arrayBuffer = await file.arrayBuffer();
+                currentFileBytes = arrayBuffer;
+                fileName = file.name;
+
+                const pdfDoc = await PDFDocument.load(arrayBuffer);
+                totalPages = pdfDoc.getPageCount();
+
+                // Update UI
+                uploadPrompt.classList.add('hidden');
+                fileInfo.classList.remove('hidden');
+                filenameDisplay.textContent = file.name;
+                pageCountDisplay.textContent = `${totalPages} pages found`;
+                
+                // Setup Inputs
+                startInput.value = 1;
+                startInput.max = totalPages;
+                endInput.value = totalPages;
+                endInput.max = totalPages;
+
+                controls.classList.remove('opacity-50', 'pointer-events-none');
+                statusDiv.classList.add('hidden');
+
+            } catch (err) {
+                console.error(err);
+                showStatus('Error loading PDF. Please try another file.', 'text-red-500');
+            }
+        }
+
+        cropBtn.addEventListener('click', async () => {
+            if (!currentFileBytes) return;
+
+            const start = parseInt(startInput.value);
+            const end = parseInt(endInput.value);
+
+            // Validation
+            if (isNaN(start) || isNaN(end) || start < 1 || end > totalPages || start > end) {
+                showStatus('Invalid page range. Please check your inputs.', 'text-red-500');
+                return;
+            }
+
+            try {
+                cropBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
+                
+                // Load source PDF
+                const pdfDoc = await PDFDocument.load(currentFileBytes);
+                
+                // Create new PDF
+                const newPdf = await PDFDocument.create();
+
+                // Calculate indices (0-based)
+                // If user wants page 1 to 2, indices are 0 and 1.
+                const pageIndices = [];
+                for (let i = start - 1; i < end; i++) {
+                    pageIndices.push(i);
+                }
+
+                // Copy pages
+                const copiedPages = await newPdf.copyPages(pdfDoc, pageIndices);
+                copiedPages.forEach((page) => newPdf.addPage(page));
+
+                // Save
+                const pdfBytes = await newPdf.save();
+
+                // Download
+                const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `cropped-${fileName}`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+
+                cropBtn.innerHTML = '<i class="fas fa-check"></i> Done!';
+                setTimeout(() => {
+                    cropBtn.innerHTML = '<i class="fas fa-cut"></i> Crop & Download';
+                }, 2000);
+
+            } catch (err) {
+                console.error(err);
+                showStatus('An error occurred while cropping.', 'text-red-500');
+                cropBtn.innerHTML = '<i class="fas fa-cut"></i> Crop & Download';
+            }
+        });
+
+        function showStatus(msg, colorClass) {
+            statusDiv.textContent = msg;
+            statusDiv.className = `mt-4 text-center text-sm font-medium ${colorClass}`;
+            statusDiv.classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
